@@ -17,6 +17,9 @@ import {
   WalletType,
   ThirdPartyDetailsModel,
 } from '../types';
+import { DatePickerField } from './DatePickerField';
+import { CalendarDatePickerOverlay } from './CalendarDatePickerOverlay';
+import { DateUtils } from '../utils/DateUtils';
 
 export type QuickModalMode = 'TRANSFER' | 'SETTLE' | 'WALLETS' | null;
 
@@ -41,6 +44,8 @@ interface TransferAndActionModalState {
   sourceWalletId: string;
   destWalletId: string;
   transferAmountText: string;
+  transferDateText: string;
+  isDatePickerOpen: boolean;
   transferNote: string;
   recipientName: string;
   upiOrAccount: string;
@@ -53,6 +58,7 @@ interface TransferAndActionModalState {
   newWalletType: WalletType;
   newWalletNetwork: 'VISA' | 'MASTERCARD';
   newWalletColorHex: string;
+  newWalletCardLast4: string;
   errorMessage: string;
   successMessage: string;
 }
@@ -71,6 +77,8 @@ export class TransferAndActionModal extends React.Component<
       sourceWalletId: primary?.id || 'w-main-1',
       destWalletId: secondary?.id || 'w-sub-2',
       transferAmountText: '',
+      transferDateText: DateUtils.getTodayLocalIsoDate(),
+      isDatePickerOpen: false,
       transferNote: '',
       recipientName: '',
       upiOrAccount: '',
@@ -84,6 +92,7 @@ export class TransferAndActionModal extends React.Component<
       newWalletType: 'SAVINGS_ACCOUNT',
       newWalletNetwork: 'VISA',
       newWalletColorHex: '#1E293B',
+      newWalletCardLast4: '',
       errorMessage: '',
       successMessage: '',
     };
@@ -113,6 +122,8 @@ export class TransferAndActionModal extends React.Component<
       this.setState({
         sourceWalletId: primary ? primary.id : 'w-main-1',
         destWalletId: secondary ? secondary.id : primary ? primary.id : 'w-sub-2',
+        transferDateText: DateUtils.getTodayLocalIsoDate(),
+        isDatePickerOpen: false,
         settleSourceWalletId: defaultSettleSource,
         settleAmountText: defaultSettleAmount,
         errorMessage: '',
@@ -131,6 +142,7 @@ export class TransferAndActionModal extends React.Component<
       sourceWalletId,
       destWalletId,
       transferAmountText,
+      transferDateText,
       transferNote,
       recipientName,
       upiOrAccount,
@@ -162,7 +174,14 @@ export class TransferAndActionModal extends React.Component<
       return;
     }
 
+    const dateOnlyIso = DateUtils.isoDateToUtcMidnightIso(transferDateText);
+    if (!dateOnlyIso) {
+      this.setState({ errorMessage: 'Please select a valid transfer date.' });
+      return;
+    }
+
     const cleanNote = this.sanitizeInput(transferNote);
+    const displayDate = DateUtils.formatDisplayDate(transferDateText) || transferDateText;
 
     if (transferType === 'INTERNAL') {
       if (sourceWalletId === destWalletId) {
@@ -181,9 +200,9 @@ export class TransferAndActionModal extends React.Component<
         'cat-transport',
         'TRANSFER',
         cleanNote || `Transfer to ${destWallet.name}`,
-        `${sourceWallet.name} ➔ ${destWallet.name} · Just now`,
+        `${sourceWallet.name} ➔ ${destWallet.name} · ${displayDate}`,
         Math.round(amountNum * 100) / 100,
-        new Date().toISOString(),
+        dateOnlyIso,
         destWallet.id,
         cleanNote
       );
@@ -192,6 +211,8 @@ export class TransferAndActionModal extends React.Component<
         await this.props.onExecuteTransaction(tx);
         this.setState({
           transferAmountText: '',
+          transferDateText: DateUtils.getTodayLocalIsoDate(),
+          isDatePickerOpen: false,
           transferNote: '',
           successMessage: `Successfully transferred ${currency}${amountNum.toLocaleString('en-IN')} to ${destWallet.name}.`,
           errorMessage: '',
@@ -223,9 +244,9 @@ export class TransferAndActionModal extends React.Component<
         'cat-shopping',
         'TRANSFER',
         `Sent to ${cleanName}`,
-        `${sourceWallet.name} ➔ ${cleanName} (${cleanAccount})`,
+        `${sourceWallet.name} ➔ ${cleanName} (${cleanAccount}) · ${displayDate}`,
         Math.round(amountNum * 100) / 100,
-        new Date().toISOString(),
+        dateOnlyIso,
         undefined,
         cleanNote || `Third-party transfer to ${cleanName}`,
         undefined,
@@ -236,6 +257,8 @@ export class TransferAndActionModal extends React.Component<
         await this.props.onExecuteTransaction(tx);
         this.setState({
           transferAmountText: '',
+          transferDateText: DateUtils.getTodayLocalIsoDate(),
+          isDatePickerOpen: false,
           transferNote: '',
           recipientName: '',
           upiOrAccount: '',
@@ -289,10 +312,13 @@ export class TransferAndActionModal extends React.Component<
       newWalletType,
       newWalletNetwork,
       newWalletColorHex,
+      newWalletCardLast4,
     } = this.state;
 
     const cleanName = this.sanitizeInput(newWalletName);
     const balanceNum = parseFloat(newWalletBalanceText);
+    const cleanLast4 = newWalletCardLast4.replace(/\D/g, '').slice(0, 4);
+    const maskedCardNumber = cleanLast4 ? `**** **** **** ${cleanLast4}` : '**** **** **** ****';
 
     if (!cleanName) {
       this.setState({ errorMessage: 'Please enter account/card name.' });
@@ -321,7 +347,7 @@ export class TransferAndActionModal extends React.Component<
       cleanName,
       newWalletType,
       balanceNum,
-      '•••• •••• •••• ••••',
+      maskedCardNumber,
       newWalletNetwork,
       false,
       creditLimitNum,
@@ -334,6 +360,7 @@ export class TransferAndActionModal extends React.Component<
         newWalletName: '',
         newWalletBalanceText: '',
         newWalletCreditLimitText: '',
+        newWalletCardLast4: '',
         successMessage: `Added "${cleanName}" successfully.`,
         errorMessage: '',
       });
@@ -370,6 +397,8 @@ export class TransferAndActionModal extends React.Component<
       sourceWalletId,
       destWalletId,
       transferAmountText,
+      transferDateText,
+      isDatePickerOpen,
       transferNote,
       recipientName,
       upiOrAccount,
@@ -395,7 +424,18 @@ export class TransferAndActionModal extends React.Component<
     const palette = AppTheme.getPalette(this.props.themeMode);
 
     return (
-      <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <Modal
+        visible={visible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => {
+          if (isDatePickerOpen) {
+            this.setState({ isDatePickerOpen: false });
+          } else {
+            onClose();
+          }
+        }}
+      >
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, { backgroundColor: palette.cardBackground }]}>
             {/* Header */}
@@ -555,6 +595,17 @@ export class TransferAndActionModal extends React.Component<
                     }
                   />
 
+                  {/* Transfer Date (Date-Only) */}
+                  <Text style={styles.inputLabel}>TRANSFER DATE</Text>
+                  <DatePickerField
+                    value={transferDateText}
+                    placeholder="Select transfer date"
+                    themeMode={this.props.themeMode}
+                    containerStyle={{ marginBottom: 12 }}
+                    accessibilityLabel="Select transfer date"
+                    onPress={() => this.setState({ isDatePickerOpen: true })}
+                  />
+
                   {/* Note */}
                   <Text style={styles.inputLabel}>NOTE (OPTIONAL)</Text>
                   <TextInput
@@ -710,7 +761,7 @@ export class TransferAndActionModal extends React.Component<
                   <Text style={styles.inputLabel}>ACCOUNT / CARD NAME</Text>
                   <TextInput
                     style={styles.textInput}
-                    placeholder="e.g. HDFC Regalia, SBI Current"
+                    placeholder="e.g. Chase Sapphire, Barclays, HDFC"
                     placeholderTextColor="#A0AAB8"
                     maxLength={40}
                     value={newWalletName}
@@ -718,6 +769,27 @@ export class TransferAndActionModal extends React.Component<
                       this.setState({ newWalletName: text, errorMessage: '' })
                     }
                   />
+
+                  <Text style={styles.inputLabel}>CARD / ACCOUNT NUMBER (LAST 4 DIGITS)</Text>
+                  <View style={styles.cardLast4InputRow}>
+                    <View style={styles.cardMaskPrefix}>
+                      <Text style={styles.cardMaskPrefixText}>**** **** ****</Text>
+                    </View>
+                    <TextInput
+                      style={styles.cardLast4Input}
+                      placeholder="1234"
+                      placeholderTextColor="#A0AAB8"
+                      keyboardType="numeric"
+                      maxLength={4}
+                      value={this.state.newWalletCardLast4}
+                      onChangeText={(text) =>
+                        this.setState({
+                          newWalletCardLast4: text.replace(/\D/g, '').slice(0, 4),
+                          errorMessage: '',
+                        })
+                      }
+                    />
+                  </View>
 
                   <Text style={styles.inputLabel}>ACCOUNT TYPE</Text>
                   <View style={styles.chipsRow}>
@@ -853,6 +925,18 @@ export class TransferAndActionModal extends React.Component<
               )}
             </ScrollView>
           </View>
+
+          <CalendarDatePickerOverlay
+            visible={isDatePickerOpen}
+            value={transferDateText}
+            title="Transfer Date"
+            themeMode={this.props.themeMode}
+            presets={['TODAY', 'YESTERDAY']}
+            onSelectDate={(isoDate) =>
+              this.setState({ transferDateText: isoDate, errorMessage: '' })
+            }
+            onClose={() => this.setState({ isDatePickerOpen: false })}
+          />
         </View>
       </Modal>
     );
@@ -1191,5 +1275,40 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
+  },
+  cardLast4InputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 14,
+  },
+  cardMaskPrefix: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 12,
+    paddingVertical: 14,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  cardMaskPrefixText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#64748B',
+    letterSpacing: 1.5,
+  },
+  cardLast4Input: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#0F1A2C',
+    letterSpacing: 2,
   },
 });

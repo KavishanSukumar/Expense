@@ -4,23 +4,32 @@ import { HomeScreen } from './src/screens/HomeScreen';
 import { BudgetsInsightsScreen } from './src/screens/BudgetsInsightsScreen';
 import { AnalyticsScreen } from './src/screens/AnalyticsScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
+import { SplitwiseContainerScreen } from './src/screens/splitwise/SplitwiseContainerScreen';
 import { CustomBottomNav, BottomTabKey } from './src/components/CustomBottomNav';
 import { AddExpenseModal } from './src/components/AddExpenseModal';
 import { FileStoreService } from './src/services/FileStoreService';
+import { SplitwiseStoreService } from './src/services/SplitwiseStoreService';
 import { WalletModel, CategoryModel, TransactionModel } from './src/types';
 import { AppTheme, ThemeMode } from './src/theme/AppTheme';
 
+type AppMode = 'BUDGET' | 'SPLITWISE';
+
 interface AppState {
+  appMode: AppMode;
   activeTab: BottomTabKey;
   isAddModalOpen: boolean;
   wallets: WalletModel[];
   categories: CategoryModel[];
   themeMode: ThemeMode;
   currencySymbol: string;
+  userName: string;
+  userAvatarEmoji: string;
+  splitwiseUnsettledCount: number;
 }
 
 export default class App extends React.Component<{}, AppState> {
   private fileStore = FileStoreService.getInstance();
+  private splitwiseStore = SplitwiseStoreService.getInstance();
   private homeScreenRef = React.createRef<HomeScreen>();
   private budgetsScreenRef = React.createRef<BudgetsInsightsScreen>();
   private analyticsScreenRef = React.createRef<AnalyticsScreen>();
@@ -29,12 +38,16 @@ export default class App extends React.Component<{}, AppState> {
   constructor(props: {}) {
     super(props);
     this.state = {
+      appMode: 'BUDGET',
       activeTab: 'HOME',
       isAddModalOpen: false,
       wallets: [],
       categories: [],
       themeMode: 'light',
       currencySymbol: '₹',
+      userName: 'Sahil',
+      userAvatarEmoji: '🧔🏽',
+      splitwiseUnsettledCount: 0,
     };
   }
 
@@ -42,9 +55,13 @@ export default class App extends React.Component<{}, AppState> {
     const profile = await this.fileStore.getUserProfile();
     const mode = profile.themeMode || 'light';
     AppTheme.setMode(mode);
+    const splitwiseOverview = await this.splitwiseStore.getGlobalOverview();
     this.setState({
       themeMode: mode,
       currencySymbol: profile.currencySymbol || '₹',
+      userName: profile.name || 'Sahil',
+      userAvatarEmoji: profile.avatarEmoji || '🧔🏽',
+      splitwiseUnsettledCount: splitwiseOverview.unsettledPeopleCount,
     });
 
     this.unsubscribeTheme = AppTheme.subscribe((newMode) => {
@@ -66,11 +83,15 @@ export default class App extends React.Component<{}, AppState> {
     const profile = await this.fileStore.getUserProfile();
     const mode = profile.themeMode || AppTheme.currentMode;
     AppTheme.setMode(mode);
+    const splitwiseOverview = await this.splitwiseStore.getGlobalOverview();
     this.setState({
       wallets,
       categories,
       themeMode: mode,
       currencySymbol: profile.currencySymbol || '₹',
+      userName: profile.name || 'Sahil',
+      userAvatarEmoji: profile.avatarEmoji || '🧔🏽',
+      splitwiseUnsettledCount: splitwiseOverview.unsettledPeopleCount,
     });
   };
 
@@ -113,9 +134,48 @@ export default class App extends React.Component<{}, AppState> {
     await this.refreshAllMountedScreens();
   };
 
+  private handleOpenSplitwise = (): void => {
+    this.setState({ appMode: 'SPLITWISE', isAddModalOpen: false });
+  };
+
+  private handleSwitchToBudget = (): void => {
+    this.setState({ appMode: 'BUDGET' }, () => {
+      this.refreshAllMountedScreens();
+    });
+  };
+
   public render(): React.ReactNode {
-    const { activeTab, isAddModalOpen, wallets, categories, themeMode, currencySymbol } = this.state;
+    const {
+      appMode,
+      activeTab,
+      isAddModalOpen,
+      wallets,
+      categories,
+      themeMode,
+      currencySymbol,
+      userName,
+      userAvatarEmoji,
+      splitwiseUnsettledCount,
+    } = this.state;
     const palette = AppTheme.getPalette(themeMode);
+
+    if (appMode === 'SPLITWISE') {
+      return (
+        <SafeAreaView style={[styles.rootContainer, { backgroundColor: palette.background }]}>
+          <StatusBar barStyle={themeMode === 'dark' ? 'light-content' : 'dark-content'} />
+          <SplitwiseContainerScreen
+            themeMode={themeMode}
+            currencySymbol={currencySymbol}
+            userName={userName}
+            userAvatarEmoji={userAvatarEmoji}
+            onSwitchToBudget={this.handleSwitchToBudget}
+            onUnsettledCountChanged={(count) =>
+              this.setState({ splitwiseUnsettledCount: count })
+            }
+          />
+        </SafeAreaView>
+      );
+    }
 
     return (
       <SafeAreaView style={[styles.rootContainer, { backgroundColor: palette.background }]}>
@@ -131,6 +191,8 @@ export default class App extends React.Component<{}, AppState> {
               onNavigateToAnalytics={() => this.handleSelectTab('ANALYTICS')}
               onNavigateToProfile={() => this.handleSelectTab('PROFILE')}
               onOpenAddExpense={this.handleOpenAddExpense}
+              onOpenSplitwise={this.handleOpenSplitwise}
+              splitwiseBadgeCount={splitwiseUnsettledCount}
               onWalletsChanged={this.refreshGlobalMetadata}
             />
           )}

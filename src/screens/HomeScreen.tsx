@@ -38,6 +38,8 @@ interface HomeScreenProps {
   onNavigateToAnalytics: () => void;
   onNavigateToProfile?: () => void;
   onOpenAddExpense: () => void;
+  onOpenSplitwise?: () => void;
+  splitwiseBadgeCount?: number;
   onWalletsChanged?: () => void;
 }
 
@@ -98,8 +100,8 @@ export class HomeScreen extends React.Component<HomeScreenProps, HomeScreenState
     const totalBalance = await this.fileStore.getTotalBalance();
     const totalCreditDue = await this.fileStore.getTotalCreditDue();
 
-    const upcomingDuesCount = borrowings.filter(
-      (b) => !b.isSettled && new Date(b.estimatedPaymentDate).getTime() - Date.now() < 7 * 86400000
+    const dueTodayCount = borrowings.filter(
+      (b) => !b.isSettled && b.notificationEnabled && this.isDueToday(b.estimatedPaymentDate)
     ).length;
 
     this.setState({
@@ -110,9 +112,19 @@ export class HomeScreen extends React.Component<HomeScreenProps, HomeScreenState
       userProfile,
       totalBalance,
       totalCreditDue,
-      unreadNotifications: upcomingDuesCount,
+      unreadNotifications: dueTodayCount,
       refreshing: false,
     });
+  }
+
+  private isDueToday(estimatedPaymentDate: string): boolean {
+    if (!estimatedPaymentDate) return false;
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    const localToday = `${year}-${month}-${day}`;
+    return estimatedPaymentDate.split('T')[0] === localToday;
   }
 
   private handleRefresh = (): void => {
@@ -229,22 +241,26 @@ export class HomeScreen extends React.Component<HomeScreenProps, HomeScreenState
   private handleNotificationPress = async (): Promise<void> => {
     const { borrowings, userProfile } = this.state;
     const currency = this.props.currencySymbol || userProfile.currencySymbol || '₹';
-    const pendingDues = borrowings.filter((b) => !b.isSettled);
+    const todaysDues = borrowings.filter(
+      (b) => !b.isSettled && b.notificationEnabled && this.isDueToday(b.estimatedPaymentDate)
+    );
     this.setState({ unreadNotifications: 0 });
 
-    let dueDetails = 'No upcoming dues.';
-    if (pendingDues.length > 0) {
-      dueDetails = pendingDues
-        .slice(0, 3)
-        .map(
-          (b) =>
-            `• ${b.personName}: ${currency}${(b.amount || 0).toLocaleString('en-IN')} (${b.type === 'BORROWED' ? 'To Return' : 'To Receive'}) due ${b.estimatedPaymentDate.split('T')[0]}`
-        )
+    let dueDetails = 'No dues scheduled for today.';
+    if (todaysDues.length > 0) {
+      dueDetails = todaysDues
+        .map((b) => {
+          const directionLabel =
+            b.type === 'BORROWED'
+              ? 'To Return — Have to return today'
+              : 'To Receive — Gets money today';
+          return `• ${b.personName}: ${currency}${(b.amount || 0).toLocaleString('en-IN')} (${directionLabel})`;
+        })
         .join('\n');
     }
 
     Alert.alert(
-      'Notifications & Reminders',
+      "Today's Dues & Reminders",
       `${dueDetails}\n\nTap "Dues" on dashboard to manage all payment schedules.`,
       [
         { text: 'Close', style: 'cancel' },
@@ -413,7 +429,7 @@ export class HomeScreen extends React.Component<HomeScreenProps, HomeScreenState
             </TouchableOpacity>
           </View>
 
-          {/* Clean Quick Action Dock (Dues, Transfer, Cards) */}
+          {/* Clean Quick Action Dock (Dues, Transfer, Splitwise) */}
           <QuickActionDock
             themeMode={currentTheme}
             onPressBorrowings={() => this.setState({ isBorrowingsModalOpen: true })}
@@ -423,8 +439,10 @@ export class HomeScreen extends React.Component<HomeScreenProps, HomeScreenState
                 quickModalMode: 'TRANSFER',
               })
             }
+            onPressSplitwise={this.props.onOpenSplitwise}
             onPressWallets={() => this.setState({ quickModalMode: 'WALLETS' })}
             dueCount={pendingDuesCount}
+            splitwiseBadgeCount={this.props.splitwiseBadgeCount}
           />
 
           {/* Stacked Cards Carousel (Decoupled from mutation, smooth pagination) */}
@@ -498,6 +516,7 @@ export class HomeScreen extends React.Component<HomeScreenProps, HomeScreenState
         <BorrowingsModal
           visible={isBorrowingsModalOpen}
           borrowings={borrowings}
+          wallets={wallets}
           currencySymbol={currency}
           themeMode={currentTheme}
           onClose={() => this.setState({ isBorrowingsModalOpen: false })}
@@ -513,8 +532,8 @@ export class HomeScreen extends React.Component<HomeScreenProps, HomeScreenState
             await this.fileStore.deleteBorrowing(id);
             await this.loadDashboardData();
           }}
-          onSettleBorrowing={async (id) => {
-            await this.fileStore.settleBorrowing(id);
+          onSettleBorrowing={async (id, walletId) => {
+            await this.fileStore.settleBorrowing(id, walletId);
             await this.loadDashboardData();
           }}
         />

@@ -10,32 +10,41 @@ import {
   Alert,
 } from 'react-native';
 import { AppTheme, ThemeMode } from '../theme/AppTheme';
-import { BorrowingModel, BorrowingType } from '../types';
+import { BorrowingModel, BorrowingType, WalletModel } from '../types';
 import { SwipeableRow } from './SwipeableRow';
+import { DatePickerField } from './DatePickerField';
+import { CalendarDatePickerOverlay } from './CalendarDatePickerOverlay';
+import { DateUtils } from '../utils/DateUtils';
 
 interface BorrowingsModalProps {
   visible: boolean;
   borrowings: BorrowingModel[];
+  wallets: WalletModel[];
   currencySymbol?: string;
   themeMode?: ThemeMode;
   onClose: () => void;
   onAddBorrowing: (item: BorrowingModel) => Promise<void>;
   onUpdateBorrowing: (item: BorrowingModel) => Promise<void>;
   onDeleteBorrowing: (id: string) => Promise<void>;
-  onSettleBorrowing: (id: string) => Promise<void>;
+  onSettleBorrowing: (id: string, walletId: string) => Promise<void>;
 }
 
 interface BorrowingsModalState {
   activeTab: 'ALL' | 'BORROWED' | 'LENT';
   isAdding: boolean;
+  isSwiping: boolean;
   editingId?: string;
   personName: string;
   amountText: string;
   borrowingType: BorrowingType;
   estimatedDateText: string;
+  isDatePickerOpen: boolean;
   notes: string;
   notificationEnabled: boolean;
   errorMessage: string;
+  settlingItem: BorrowingModel | null;
+  selectedSettlementWalletId: string;
+  settleError: string;
 }
 
 export class BorrowingsModal extends React.Component<
@@ -44,21 +53,24 @@ export class BorrowingsModal extends React.Component<
 > {
   constructor(props: BorrowingsModalProps) {
     super(props);
-    const defaultDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .split('T')[0];
+    const defaultDate = DateUtils.getOffsetLocalIsoDate(7);
 
     this.state = {
       activeTab: 'ALL',
       isAdding: false,
+      isSwiping: false,
       editingId: undefined,
       personName: '',
       amountText: '',
       borrowingType: 'BORROWED',
       estimatedDateText: defaultDate,
+      isDatePickerOpen: false,
       notes: '',
       notificationEnabled: true,
       errorMessage: '',
+      settlingItem: null,
+      selectedSettlementWalletId: '',
+      settleError: '',
     };
   }
 
@@ -66,17 +78,21 @@ export class BorrowingsModal extends React.Component<
     return raw.replace(/[\u0000-\u001F\u007F<>]/g, '').trim();
   }
 
+  private parseStrictIsoDate(dateText: string): string | null {
+    return DateUtils.isoDateToUtcMidnightIso(dateText);
+  }
+
   private handleOpenAdd = (): void => {
-    const defaultDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .split('T')[0];
+    const defaultDate = DateUtils.getOffsetLocalIsoDate(7);
     this.setState({
       isAdding: true,
+      isSwiping: false,
       editingId: undefined,
       personName: '',
       amountText: '',
       borrowingType: 'BORROWED',
       estimatedDateText: defaultDate,
+      isDatePickerOpen: false,
       notes: '',
       notificationEnabled: true,
       errorMessage: '',
@@ -84,14 +100,16 @@ export class BorrowingsModal extends React.Component<
   };
 
   private handleStartEdit = (item: BorrowingModel): void => {
-    const dateFormatted = item.estimatedPaymentDate.split('T')[0];
+    const dateFormatted = DateUtils.extractIsoDateFromRecord(item.estimatedPaymentDate);
     this.setState({
       isAdding: true,
+      isSwiping: false,
       editingId: item.id,
       personName: item.personName,
       amountText: item.amount.toString(),
       borrowingType: item.type,
       estimatedDateText: dateFormatted,
+      isDatePickerOpen: false,
       notes: item.notes || '',
       notificationEnabled: item.notificationEnabled,
       errorMessage: '',
@@ -118,24 +136,19 @@ export class BorrowingsModal extends React.Component<
       this.setState({ errorMessage: 'Please enter a person/party name.' });
       return;
     }
-    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+    if (!Number.isFinite(amountNum) || amountNum <= 0 || amountNum > 100000000) {
       this.setState({ errorMessage: `Please enter a valid amount greater than ${currency}0.` });
       return;
     }
 
-    let isoDate: string;
-    try {
-      const parsed = new Date(estimatedDateText);
-      if (isNaN(parsed.getTime())) {
-        throw new Error('Invalid date');
-      }
-      isoDate = parsed.toISOString();
-    } catch {
-      this.setState({ errorMessage: 'Please enter a valid date in YYYY-MM-DD format.' });
+    const isoDate = this.parseStrictIsoDate(estimatedDateText);
+    if (!isoDate) {
+      this.setState({ errorMessage: 'Please select a valid return date.' });
       return;
     }
 
     if (editingId) {
+      const existing = this.props.borrowings.find((b) => b.id === editingId);
       const updated = new BorrowingModel(
         editingId,
         cleanName,
@@ -143,10 +156,11 @@ export class BorrowingsModal extends React.Component<
         borrowingType,
         isoDate,
         cleanNotes || undefined,
-        false,
-        undefined,
-        new Date().toISOString(),
-        notificationEnabled
+        existing ? existing.isSettled : false,
+        existing ? existing.settledDate : undefined,
+        existing ? existing.createdAt : new Date().toISOString(),
+        notificationEnabled,
+        existing ? existing.settledWalletId : undefined
       );
       await this.props.onUpdateBorrowing(updated);
     } else {
@@ -167,6 +181,7 @@ export class BorrowingsModal extends React.Component<
 
     this.setState({
       isAdding: false,
+      isDatePickerOpen: false,
       editingId: undefined,
       personName: '',
       amountText: '',
@@ -175,24 +190,68 @@ export class BorrowingsModal extends React.Component<
     });
   };
 
-  private handleSettleDue = (item: BorrowingModel): void => {
-    const isBorrowed = item.type === 'BORROWED';
-    const actionLabel = isBorrowed ? 'Mark as Paid / Returned' : 'Mark as Received / Settled';
-    const currency = this.props.currencySymbol || '₹';
+  private getSettlementEligibleWallets(): WalletModel[] {
+    return this.props.wallets;
+  }
 
-    Alert.alert(
-      actionLabel,
-      `Confirm settlement of ${currency}${item.amount.toLocaleString('en-IN')} with ${item.personName}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Confirm Settle',
-          onPress: async () => {
-            await this.props.onSettleBorrowing(item.id);
-          },
-        },
-      ]
-    );
+  private getWalletTypeLabel(type: WalletModel['type']): string {
+    if (type === 'CASH_ACCOUNT') return 'Cash';
+    if (type === 'SAVINGS_ACCOUNT') return 'Bank Account';
+    if (type === 'CREDIT_CARD') return 'Credit Card';
+    if (type === 'DIGITAL_WALLET') return 'Digital Wallet';
+    return 'Account';
+  }
+
+  private handleSettleDue = (item: BorrowingModel): void => {
+    if (item.isSettled) return;
+    const eligibleWallets = this.getSettlementEligibleWallets();
+    const defaultWallet =
+      eligibleWallets.find((w) => w.isPrimary) || eligibleWallets[0];
+
+    this.setState({
+      settlingItem: item,
+      selectedSettlementWalletId: defaultWallet ? defaultWallet.id : '',
+      settleError: eligibleWallets.length === 0
+        ? 'No bank account or cash wallet available.'
+        : '',
+    });
+  };
+
+  private handleConfirmSettle = async (): Promise<void> => {
+    const { settlingItem, selectedSettlementWalletId } = this.state;
+    if (!settlingItem) return;
+
+    if (!selectedSettlementWalletId) {
+      this.setState({ settleError: 'Please select a bank account or cash wallet.' });
+      return;
+    }
+
+    const eligibleWallets = this.getSettlementEligibleWallets();
+    const chosenWallet = eligibleWallets.find((w) => w.id === selectedSettlementWalletId);
+    if (!chosenWallet) {
+      this.setState({ settleError: 'Selected account is not valid.' });
+      return;
+    }
+
+    if (settlingItem.type === 'BORROWED' && chosenWallet.balance < settlingItem.amount) {
+      const currency = this.props.currencySymbol || '₹';
+      this.setState({
+        settleError: `Insufficient balance in ${chosenWallet.name} (${currency}${chosenWallet.balance.toLocaleString('en-IN')}).`,
+      });
+      return;
+    }
+
+    try {
+      await this.props.onSettleBorrowing(settlingItem.id, selectedSettlementWalletId);
+      this.setState({
+        settlingItem: null,
+        selectedSettlementWalletId: '',
+        settleError: '',
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to settle due.';
+      this.setState({ settleError: message });
+    }
   };
 
   public render(): React.ReactNode {
@@ -200,15 +259,22 @@ export class BorrowingsModal extends React.Component<
     const {
       activeTab,
       isAdding,
+      isSwiping,
       editingId,
       personName,
       amountText,
       borrowingType,
       estimatedDateText,
+      isDatePickerOpen,
       notes,
       notificationEnabled,
       errorMessage,
+      settlingItem,
+      selectedSettlementWalletId,
+      settleError,
     } = this.state;
+
+    const eligibleWallets = this.getSettlementEligibleWallets();
 
     const palette = AppTheme.getPalette(themeMode);
 
@@ -227,7 +293,18 @@ export class BorrowingsModal extends React.Component<
       .reduce((sum, b) => sum + b.amount, 0);
 
     return (
-      <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <Modal
+        visible={visible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => {
+          if (isDatePickerOpen) {
+            this.setState({ isDatePickerOpen: false });
+          } else {
+            onClose();
+          }
+        }}
+      >
         <View style={styles.modalOverlay}>
           <View
             style={[
@@ -382,24 +459,15 @@ export class BorrowingsModal extends React.Component<
 
                 {/* Estimated Payment Date */}
                 <Text style={[styles.inputLabel, { color: palette.textMuted }]}>
-                  ESTIMATED RETURN DATE (YYYY-MM-DD)
+                  ESTIMATED RETURN DATE
                 </Text>
-                <TextInput
-                  style={[
-                    styles.textInput,
-                    {
-                      backgroundColor: palette.inputBackground,
-                      color: palette.textPrimary,
-                      borderColor: palette.borderLight,
-                    },
-                  ]}
-                  placeholder="YYYY-MM-DD"
-                  placeholderTextColor={palette.textMuted}
+                <DatePickerField
                   value={estimatedDateText}
-                  maxLength={10}
-                  onChangeText={(text) =>
-                    this.setState({ estimatedDateText: text, errorMessage: '' })
-                  }
+                  placeholder="Select return date"
+                  themeMode={themeMode}
+                  containerStyle={{ marginBottom: 4 }}
+                  accessibilityLabel="Select estimated return date"
+                  onPress={() => this.setState({ isDatePickerOpen: true })}
                 />
 
                 {/* Notes */}
@@ -440,7 +508,7 @@ export class BorrowingsModal extends React.Component<
                     {notificationEnabled && <Text style={styles.checkmarkIcon}>✓</Text>}
                   </View>
                   <Text style={[styles.checkboxLabel, { color: palette.textSecondary }]}>
-                    Alert & notify me before / on estimated date
+                    Notify me on the estimated due date
                   </Text>
                 </TouchableOpacity>
 
@@ -461,6 +529,100 @@ export class BorrowingsModal extends React.Component<
                     <Text style={styles.submitFormText}>
                       {editingId ? 'Update Record' : 'Save Record'}
                     </Text>
+                  </TouchableOpacity>
+                </View>
+              </ScrollView>
+            ) : settlingItem ? (
+              /* Settlement Account Selection */
+              <ScrollView showsVerticalScrollIndicator={false} style={styles.formScrollView}>
+                <Text style={[styles.formHeaderTitle, { color: palette.textPrimary }]}>
+                  {settlingItem.type === 'BORROWED'
+                    ? 'Select Account to Pay From'
+                    : 'Select Account to Receive Into'}
+                </Text>
+
+                <View
+                  style={[
+                    styles.settleSummaryBox,
+                    {
+                      backgroundColor: palette.pillBackground,
+                      borderColor: palette.borderLight,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.settleSummaryPerson, { color: palette.textPrimary }]}>
+                    {settlingItem.personName}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.settleSummaryAmount,
+                      { color: settlingItem.type === 'BORROWED' ? '#FF4D4F' : '#52C41A' },
+                    ]}
+                  >
+                    {settlingItem.type === 'BORROWED' ? 'To Return: ' : 'To Receive: '}
+                    {currencySymbol}{settlingItem.amount.toLocaleString('en-IN')}
+                  </Text>
+                </View>
+
+                <Text style={[styles.inputLabel, { color: palette.textMuted }]}>
+                  BANK ACCOUNT, CARD OR CASH
+                </Text>
+
+                {eligibleWallets.map((wallet) => {
+                  const isWalletSelected = selectedSettlementWalletId === wallet.id;
+                  return (
+                    <TouchableOpacity
+                      key={wallet.id}
+                      style={[
+                        styles.walletOptionCard,
+                        {
+                          backgroundColor: palette.inputBackground,
+                          borderColor: isWalletSelected ? palette.primaryNavy : palette.borderLight,
+                        },
+                        isWalletSelected && styles.walletOptionCardActive,
+                      ]}
+                      onPress={() =>
+                        this.setState({ selectedSettlementWalletId: wallet.id, settleError: '' })
+                      }
+                      activeOpacity={0.85}
+                    >
+                      <View>
+                        <Text style={[styles.walletOptionName, { color: palette.textPrimary }]}>
+                          {wallet.name}
+                        </Text>
+                        <Text style={[styles.walletOptionType, { color: palette.textSecondary }]}>
+                          {this.getWalletTypeLabel(wallet.type)}
+                        </Text>
+                      </View>
+                      <Text style={[styles.walletOptionBalance, { color: palette.textPrimary }]}>
+                        {currencySymbol}{wallet.balance.toLocaleString('en-IN')}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+
+                {settleError ? <Text style={styles.errorText}>{settleError}</Text> : null}
+
+                <View style={styles.formButtonRow}>
+                  <TouchableOpacity
+                    style={[styles.cancelFormBtn, { backgroundColor: palette.pillBackground }]}
+                    onPress={() =>
+                      this.setState({
+                        settlingItem: null,
+                        selectedSettlementWalletId: '',
+                        settleError: '',
+                      })
+                    }
+                  >
+                    <Text style={[styles.cancelFormText, { color: palette.textSecondary }]}>
+                      Cancel
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.submitFormBtn, { backgroundColor: '#16A34A' }]}
+                    onPress={this.handleConfirmSettle}
+                  >
+                    <Text style={styles.submitFormText}>Confirm Settle</Text>
                   </TouchableOpacity>
                 </View>
               </ScrollView>
@@ -516,6 +678,8 @@ export class BorrowingsModal extends React.Component<
                 {/* List items with SwipeableRow */}
                 <ScrollView
                   showsVerticalScrollIndicator={false}
+                  scrollEnabled={!isSwiping}
+                  keyboardShouldPersistTaps="handled"
                   style={styles.recordsScroll}
                   contentContainerStyle={{ paddingBottom: 20 }}
                 >
@@ -532,20 +696,28 @@ export class BorrowingsModal extends React.Component<
                   ) : (
                     filtered.map((item) => {
                       const isBorrowed = item.type === 'BORROWED';
-                      const dueDate = item.estimatedPaymentDate.split('T')[0];
-                      const isOverdue =
-                        !item.isSettled &&
-                        new Date(item.estimatedPaymentDate).getTime() < Date.now();
+                      const dueDate = DateUtils.extractIsoDateFromRecord(item.estimatedPaymentDate);
+                      const todayIso = DateUtils.getTodayLocalIsoDate();
+                      const isDueToday = !item.isSettled && dueDate === todayIso;
+                      const isOverdue = !item.isSettled && dueDate < todayIso;
+                      const dueDateDisplay = DateUtils.formatDisplayDate(dueDate) || dueDate;
+                      const settledWallet = item.settledWalletId
+                        ? this.props.wallets.find((w) => w.id === item.settledWalletId)
+                        : undefined;
 
                       return (
                         <SwipeableRow
                           key={item.id}
                           onDelete={() => onDeleteBorrowing(item.id)}
-                          onEdit={() => this.handleStartEdit(item)}
+                          onEdit={item.isSettled ? undefined : () => this.handleStartEdit(item)}
+                          onSwipeStart={() => this.setState({ isSwiping: true })}
+                          onSwipeEnd={() => this.setState({ isSwiping: false })}
                           deleteConfirmTitle="Delete Due Record"
                           deleteConfirmMessage={`Are you sure you want to remove the record for ${item.personName}?`}
+                          containerStyle={styles.swipeRowContainer}
                         >
-                          <View
+                          <TouchableOpacity
+                            activeOpacity={0.95}
                             style={[
                               styles.dueCard,
                               { backgroundColor: palette.cardBackground, borderColor: palette.borderLight },
@@ -616,14 +788,22 @@ export class BorrowingsModal extends React.Component<
                                   ]}
                                 >
                                   {item.isSettled
-                                    ? '✓ Settled'
+                                    ? settledWallet
+                                      ? `✓ Via ${settledWallet.name}`
+                                      : '✓ Completed'
                                     : isOverdue
-                                    ? `⚠️ Overdue since ${dueDate}`
-                                    : `Est. Due: ${dueDate}`}
+                                    ? `⚠️ Overdue since ${dueDateDisplay}`
+                                    : isDueToday
+                                    ? `🔔 Due Today (${dueDateDisplay})`
+                                    : `Est. Due: ${dueDateDisplay}`}
                                 </Text>
                               </View>
 
-                              {!item.isSettled && (
+                              {item.isSettled ? (
+                                <View style={styles.settledBadge}>
+                                  <Text style={styles.settledBadgeText}>Settled</Text>
+                                </View>
+                              ) : (
                                 <TouchableOpacity
                                   style={[
                                     styles.settleButton,
@@ -639,7 +819,7 @@ export class BorrowingsModal extends React.Component<
                                 </TouchableOpacity>
                               )}
                             </View>
-                          </View>
+                          </TouchableOpacity>
                         </SwipeableRow>
                       );
                     })
@@ -648,6 +828,18 @@ export class BorrowingsModal extends React.Component<
               </View>
             )}
           </View>
+
+          <CalendarDatePickerOverlay
+            visible={isDatePickerOpen}
+            value={estimatedDateText}
+            title="Estimated Return Date"
+            themeMode={themeMode}
+            presets={['TODAY', 'PLUS_7_DAYS', 'PLUS_30_DAYS']}
+            onSelectDate={(isoDate) =>
+              this.setState({ estimatedDateText: isoDate, errorMessage: '' })
+            }
+            onClose={() => this.setState({ isDatePickerOpen: false })}
+          />
         </View>
       </Modal>
     );
@@ -770,15 +962,19 @@ const styles = StyleSheet.create({
     marginTop: 4,
     textAlign: 'center',
   },
+  swipeRowContainer: {
+    marginHorizontal: 0,
+    marginVertical: 5,
+    borderRadius: 16,
+  },
   dueCard: {
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    marginBottom: 10,
     ...AppTheme.Elevation.softShadow,
   },
   settledDueCard: {
-    opacity: 0.65,
+    opacity: 1,
   },
   dueCardTopRow: {
     flexDirection: 'row',
@@ -796,7 +992,6 @@ const styles = StyleSheet.create({
   },
   settledText: {
     textDecorationLine: 'line-through',
-    opacity: 0.6,
   },
   dueTypeTag: {
     paddingHorizontal: 6,
@@ -857,6 +1052,57 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: '#0F1A2C',
+  },
+  settledBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: 'rgba(22, 163, 74, 0.16)',
+  },
+  settledBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#16A34A',
+  },
+  settleSummaryBox: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 14,
+  },
+  settleSummaryPerson: {
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  settleSummaryAmount: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  walletOptionCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 10,
+  },
+  walletOptionCardActive: {
+    borderWidth: 2,
+  },
+  walletOptionName: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  walletOptionType: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  walletOptionBalance: {
+    fontSize: 14,
+    fontWeight: '700',
   },
   formScrollView: {
     flex: 1,

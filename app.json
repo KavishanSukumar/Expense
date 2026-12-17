@@ -4,8 +4,10 @@
     "slug": "expense-tracker",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "splash": {
+      "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#F7F9FC"
     },
@@ -19,12 +21,26 @@
     "android": {
       "package": "com.expense.tracker.app",
       "adaptiveIcon": {
-        "backgroundColor": "#0F1A2C"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#FFFFFF"
       },
       "permissions": [
         "USE_BIOMETRIC",
-        "USE_FINGERPRINT"
+        "USE_FINGERPRINT",
+        "RECEIVE_SMS",
+        "READ_SMS"
       ]
-    }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "1fcdf8f7-f231-43d5-bbad-b606ebcf7650"
+      }
+    },
+    "plugins": [
+      "expo-sharing"
+    ]
   }
 }

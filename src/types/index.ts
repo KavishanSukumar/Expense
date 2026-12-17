@@ -162,6 +162,7 @@ export class BorrowingModel {
   public settledDate?: string;
   public createdAt: string;
   public notificationEnabled: boolean;
+  public settledWalletId?: string;
 
   constructor(
     id: string,
@@ -173,7 +174,8 @@ export class BorrowingModel {
     isSettled: boolean = false,
     settledDate?: string,
     createdAt: string = new Date().toISOString(),
-    notificationEnabled: boolean = true
+    notificationEnabled: boolean = true,
+    settledWalletId?: string
   ) {
     this.id = id;
     this.personName = personName;
@@ -185,6 +187,7 @@ export class BorrowingModel {
     this.settledDate = settledDate;
     this.createdAt = createdAt;
     this.notificationEnabled = notificationEnabled;
+    this.settledWalletId = settledWalletId;
   }
 }
 
@@ -194,6 +197,7 @@ export class UserProfileModel {
   public avatarEmoji: string;
   public currencySymbol: string;
   public themeMode: 'light' | 'dark';
+  public autoSmsTrackingEnabled: boolean;
   public updatedAt: string;
 
   constructor(
@@ -202,6 +206,7 @@ export class UserProfileModel {
     avatarEmoji: string = '🧔🏽',
     currencySymbol: string = '₹',
     themeMode: 'light' | 'dark' = 'light',
+    autoSmsTrackingEnabled: boolean = false,
     updatedAt: string = new Date().toISOString()
   ) {
     this.name = name;
@@ -209,6 +214,7 @@ export class UserProfileModel {
     this.avatarEmoji = avatarEmoji;
     this.currencySymbol = currencySymbol;
     this.themeMode = themeMode;
+    this.autoSmsTrackingEnabled = autoSmsTrackingEnabled;
     this.updatedAt = updatedAt;
   }
 }

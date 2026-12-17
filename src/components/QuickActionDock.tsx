@@ -6,13 +6,22 @@ interface QuickActionDockProps {
   themeMode?: ThemeMode;
   onPressBorrowings: () => void;
   onPressTransfer: () => void;
+  onPressSplitwise?: () => void;
   onPressWallets?: () => void;
   dueCount?: number;
+  splitwiseBadgeCount?: number;
 }
 
 export class QuickActionDock extends React.Component<QuickActionDockProps> {
   public render(): React.ReactNode {
-    const { onPressBorrowings, onPressTransfer, dueCount, themeMode = 'light' } = this.props;
+    const {
+      onPressBorrowings,
+      onPressTransfer,
+      onPressSplitwise,
+      dueCount,
+      splitwiseBadgeCount,
+      themeMode = 'light',
+    } = this.props;
     const palette = AppTheme.getPalette(themeMode);
 
     return (
@@ -51,6 +60,32 @@ export class QuickActionDock extends React.Component<QuickActionDockProps> {
           </View>
           <Text style={[styles.actionLabel, { color: palette.textPrimary }]}>Transfer</Text>
         </TouchableOpacity>
+
+        {/* Splitwise Action (Independent Group Expense Splitting Workspace) */}
+        {onPressSplitwise && (
+          <TouchableOpacity
+            style={styles.actionItem}
+            onPress={onPressSplitwise}
+            activeOpacity={0.8}
+          >
+            <View
+              style={[
+                styles.circleButton,
+                {
+                  backgroundColor: themeMode === 'dark' ? '#10B981' : palette.islamicGreen,
+                },
+              ]}
+            >
+              <Text style={styles.accentIcon}>🧾</Text>
+              {Boolean(splitwiseBadgeCount && splitwiseBadgeCount > 0) && (
+                <View style={styles.badge}>
+                  <Text style={styles.badgeText}>{splitwiseBadgeCount}</Text>
+                </View>
+              )}
+            </View>
+            <Text style={[styles.actionLabel, { color: palette.textPrimary }]}>Splitwise</Text>
+          </TouchableOpacity>
+        )}
       </View>
     );
   }
@@ -61,8 +96,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 48,
-    marginHorizontal: 30,
+    gap: 34,
+    marginHorizontal: 24,
     marginVertical: 12,
   },
   actionItem: {

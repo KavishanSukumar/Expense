@@ -194,7 +194,10 @@ export class StackedWalletCard extends React.Component<
         ? Math.min(100, Math.round((usedLimit / totalCreditLimit) * 100))
         : 0;
 
-    const maskedCardNumber = '•••• •••• •••• ••••';
+    const rawMask = primaryWallet?.cardNumberMasked || '';
+    const digitsOnly = rawMask.replace(/\D/g, '');
+    const last4 = digitsOnly.length >= 4 ? digitsOnly.slice(-4) : (rawMask.trim().slice(-4) || '••••');
+    const maskedCardNumber = `**** **** **** ${last4}`;
 
     const cardRotate = this.pan.x.interpolate({
       inputRange: [-200, 0, 200],

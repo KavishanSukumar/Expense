@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "ignoreDeprecations": "6.0",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "outDir": "dist/test-build",
+    "rootDir": "."
+  },
+  "include": [
+    "src/utils/DateUtils.ts",
+    "src/types/splitwise.ts",
+    "src/security/SecurityService.ts",
+    "src/services/SplitwiseCalculationEngine.ts",
+    "src/services/SplitwiseStoreService.ts",
+    "src/services/SplitwisePdfReportBuilder.ts",
+    "src/services/SplitwiseExcelReportBuilder.ts",
+    "tests/**/*.ts"
+  ]
+}

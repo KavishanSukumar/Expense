@@ -6,7 +6,10 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "build:apk": "npx eas-cli build -p android --profile preview",
+    "build:apk:local": "npx eas-cli build -p android --profile preview --local",
+    "test": "tsc -p tsconfig.test.json && node --test dist/test-build/tests/dateUtils.test.js dist/test-build/tests/splitwiseCalculationEngine.test.js dist/test-build/tests/splitwisePool.test.js dist/test-build/tests/splitwiseStorePool.test.js dist/test-build/tests/splitwisePdfReport.test.js dist/test-build/tests/splitwiseExcelReport.test.js"
   },
   "dependencies": {
     "expo": "~58.0.22",
@@ -15,7 +18,9 @@
     "expo-file-system": "~58.0.13",
     "expo-image-picker": "~58.0.10",
     "expo-local-authentication": "~58.0.2",
+    "expo-print": "~58.0.9",
     "expo-secure-store": "~58.0.2",
+    "expo-sharing": "~58.0.24",
     "expo-status-bar": "~58.0.4",
     "react": "19.3.0",
     "react-native": "0.88.1",

@@ -8,6 +8,8 @@ import {
   PanResponderInstance,
   TouchableOpacity,
   Alert,
+  StyleProp,
+  ViewStyle,
 } from 'react-native';
 import { AppTheme } from '../theme/AppTheme';
 
@@ -17,6 +19,9 @@ interface SwipeableRowProps {
   onEdit?: () => void;
   deleteConfirmTitle?: string;
   deleteConfirmMessage?: string;
+  containerStyle?: StyleProp<ViewStyle>;
+  onSwipeStart?: () => void;
+  onSwipeEnd?: () => void;
 }
 
 interface SwipeableRowState {
@@ -25,6 +30,7 @@ interface SwipeableRowState {
 
 export class SwipeableRow extends React.Component<SwipeableRowProps, SwipeableRowState> {
   private translateX = new Animated.Value(0);
+  private currentOffset = 0;
   private panResponder: PanResponderInstance;
   private readonly ACTION_WIDTH = 90;
 
@@ -36,29 +42,40 @@ export class SwipeableRow extends React.Component<SwipeableRowProps, SwipeableRo
 
     this.panResponder = PanResponder.create({
       onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_, gestureState) => {
-        return (
-          Math.abs(gestureState.dx) > 12 &&
-          Math.abs(gestureState.dx) > Math.abs(gestureState.dy) * 1.3
-        );
+      onMoveShouldSetPanResponder: (_, gestureState) =>
+        this.isHorizontalSwipe(gestureState.dx, gestureState.dy),
+      onMoveShouldSetPanResponderCapture: (_, gestureState) =>
+        this.isHorizontalSwipe(gestureState.dx, gestureState.dy),
+      onPanResponderGrant: () => {
+        if (this.props.onSwipeStart) {
+          this.props.onSwipeStart();
+        }
       },
+      onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
       onPanResponderMove: (_, gestureState) => {
         // Swipe to right reveals delete (positive dx), swipe to left reveals edit (negative dx)
-        let clampedDx = gestureState.dx;
-        if (clampedDx > 120) clampedDx = 120;
-        if (clampedDx < -120) clampedDx = -120;
-        this.translateX.setValue(clampedDx);
+        const maxRight = this.props.onDelete ? 120 : 0;
+        const maxLeft = this.props.onEdit ? -120 : 0;
+        const nextX = Math.max(maxLeft, Math.min(maxRight, this.currentOffset + gestureState.dx));
+        this.translateX.setValue(nextX);
       },
       onPanResponderRelease: (_, gestureState) => {
-        if (gestureState.dx > 45 && this.props.onDelete) {
+        if (this.props.onSwipeEnd) {
+          this.props.onSwipeEnd();
+        }
+        const finalX = this.currentOffset + gestureState.dx;
+        if (finalX > 45 && this.props.onDelete) {
           // Reveal Delete Bin on right swipe
+          this.currentOffset = this.ACTION_WIDTH;
           Animated.spring(this.translateX, {
             toValue: this.ACTION_WIDTH,
             useNativeDriver: true,
             bounciness: 4,
           }).start(() => this.setState({ isRevealed: 'DELETE' }));
-        } else if (gestureState.dx < -45 && this.props.onEdit) {
+        } else if (finalX < -45 && this.props.onEdit) {
           // Reveal Edit on left swipe
+          this.currentOffset = -this.ACTION_WIDTH;
           Animated.spring(this.translateX, {
             toValue: -this.ACTION_WIDTH,
             useNativeDriver: true,
@@ -69,12 +86,24 @@ export class SwipeableRow extends React.Component<SwipeableRowProps, SwipeableRo
         }
       },
       onPanResponderTerminate: () => {
+        if (this.props.onSwipeEnd) {
+          this.props.onSwipeEnd();
+        }
         this.resetPosition();
       },
     });
   }
 
+  private isHorizontalSwipe(dx: number, dy: number): boolean {
+    if (this.currentOffset === 0) {
+      if (dx > 0 && !this.props.onDelete) return false;
+      if (dx < 0 && !this.props.onEdit) return false;
+    }
+    return Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy) * 1.2;
+  }
+
   public resetPosition = (): void => {
+    this.currentOffset = 0;
     Animated.spring(this.translateX, {
       toValue: 0,
       useNativeDriver: true,
@@ -115,10 +144,10 @@ export class SwipeableRow extends React.Component<SwipeableRowProps, SwipeableRo
   };
 
   public render(): React.ReactNode {
-    const { children, onDelete, onEdit } = this.props;
+    const { children, onDelete, onEdit, containerStyle } = this.props;
 
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, containerStyle]}>
         {/* Background Action Underlays */}
         <View style={styles.actionsBackgroundLayer}>
           {/* Left Action Underlay (Revealed on Swipe Right -> Delete Bin) */}

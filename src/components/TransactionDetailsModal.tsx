@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { AppTheme, ThemeMode } from '../theme/AppTheme';
 import { TransactionModel, CategoryModel, WalletModel } from '../types';
+import { DateUtils } from '../utils/DateUtils';
 
 interface TransactionDetailsModalProps {
   visible: boolean;
@@ -99,13 +100,8 @@ export class TransactionDetailsModal extends React.Component<TransactionDetailsM
       amountColor = palette.vehicleBlue;
     }
 
-    const dateFormatted = new Date(transaction.timestamp).toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    const dateOnlyIso = DateUtils.extractIsoDateFromRecord(transaction.timestamp);
+    const dateFormatted = DateUtils.formatDisplayDate(dateOnlyIso) || dateOnlyIso;
 
     return (
       <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -187,10 +183,10 @@ export class TransactionDetailsModal extends React.Component<TransactionDetailsM
                   </View>
                 )}
 
-                {/* Date & Time */}
+                {/* Date (Date-Only) */}
                 <View style={styles.infoRow}>
                   <Text style={[styles.infoLabel, { color: palette.textSecondary }]}>
-                    Date & Time
+                    Date
                   </Text>
                   <Text style={[styles.infoValue, { color: palette.textPrimary }]}>
                     {dateFormatted}

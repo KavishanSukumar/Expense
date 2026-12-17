@@ -13,6 +13,7 @@ import { AppTheme, ThemeMode } from '../theme/AppTheme';
 import { DonutGaugeChart } from '../components/DonutGaugeChart';
 import { BudgetModel } from '../types';
 import { FileStoreService, CategoryBreakdownItem } from '../services/FileStoreService';
+import { MonthPickerOverlay } from '../components/MonthPickerOverlay';
 
 interface BudgetsInsightsScreenProps {
   themeMode?: ThemeMode;
@@ -29,6 +30,7 @@ interface BudgetsInsightsScreenState {
   showFilterBar: boolean;
   selectedCategoryId: string;
   isEditBudgetModalOpen: boolean;
+  isMonthPickerOpen: boolean;
   budgetInputText: string;
   budgetError: string;
   currencySymbol: string;
@@ -51,6 +53,7 @@ export class BudgetsInsightsScreen extends React.Component<
       showFilterBar: false,
       selectedCategoryId: 'ALL',
       isEditBudgetModalOpen: false,
+      isMonthPickerOpen: false,
       budgetInputText: '25000',
       budgetError: '',
       currencySymbol: '₹',
@@ -102,6 +105,14 @@ export class BudgetsInsightsScreen extends React.Component<
     const nextMonth = availableMonths[nextIdx];
     this.setState({ currentMonthIndex: nextIdx, selectedCategoryId: 'ALL' }, () => {
       this.loadBudgetData(nextMonth);
+    });
+  };
+
+  private handleSelectMonthFromPicker = (monthKey: string): void => {
+    const nextIdx = this.state.availableMonths.indexOf(monthKey);
+    if (nextIdx === -1) return;
+    this.setState({ currentMonthIndex: nextIdx, selectedCategoryId: 'ALL' }, () => {
+      this.loadBudgetData(monthKey);
     });
   };
 
@@ -159,6 +170,7 @@ export class BudgetsInsightsScreen extends React.Component<
       showFilterBar,
       selectedCategoryId,
       isEditBudgetModalOpen,
+      isMonthPickerOpen,
       budgetInputText,
       budgetError,
     } = this.state;
@@ -242,7 +254,16 @@ export class BudgetsInsightsScreen extends React.Component<
                   ‹
                 </Text>
               </TouchableOpacity>
-              <Text style={[styles.monthText, { color: palette.textPrimary }]}>{currentMonth}</Text>
+              <TouchableOpacity
+                onPress={() => this.setState({ isMonthPickerOpen: true })}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={`Select month, currently ${currentMonth}`}
+              >
+                <Text style={[styles.monthText, { color: palette.textPrimary }]}>
+                  📅 {currentMonth} ▾
+                </Text>
+              </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => this.handleChangeMonth(1)}
                 disabled={!canGoNext}
@@ -406,6 +427,16 @@ export class BudgetsInsightsScreen extends React.Component<
             </View>
           </View>
         </Modal>
+        {/* Quick Month Picker Overlay */}
+        <MonthPickerOverlay
+          visible={isMonthPickerOpen}
+          availableMonths={this.state.availableMonths}
+          selectedMonth={currentMonth}
+          currentMonthKey={FileStoreService.getCurrentMonthKey()}
+          themeMode={currentTheme}
+          onSelectMonth={this.handleSelectMonthFromPicker}
+          onClose={() => this.setState({ isMonthPickerOpen: false })}
+        />
       </View>
     );
   }
@@ -477,9 +508,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     backgroundColor: '#FFFFFF',
     paddingVertical: 10,
-    paddingHorizontal: 24,
+    paddingHorizontal: 18,
     borderRadius: 24,
-    width: 240,
+    minWidth: 268,
     ...AppTheme.Elevation.softShadow,
     borderWidth: 1,
     borderColor: '#EEF2F8',

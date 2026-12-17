@@ -14,6 +14,7 @@ import { TransactionItem } from '../components/TransactionItem';
 import { SwipeableRow } from '../components/SwipeableRow';
 import { AddExpenseModal } from '../components/AddExpenseModal';
 import { TransactionDetailsModal } from '../components/TransactionDetailsModal';
+import { MonthPickerOverlay } from '../components/MonthPickerOverlay';
 
 interface AnalyticsScreenProps {
   themeMode?: ThemeMode;
@@ -36,6 +37,7 @@ interface AnalyticsScreenState {
   selectedCategoryId: string;
   editingTransaction: TransactionModel | null;
   viewingTransaction: TransactionModel | null;
+  isMonthPickerOpen: boolean;
   currencySymbol: string;
 }
 
@@ -62,6 +64,7 @@ export class AnalyticsScreen extends React.Component<
       selectedCategoryId: 'ALL',
       editingTransaction: null,
       viewingTransaction: null,
+      isMonthPickerOpen: false,
       currencySymbol: '₹',
     };
   }
@@ -136,6 +139,14 @@ export class AnalyticsScreen extends React.Component<
     });
   };
 
+  private handleSelectMonthFromPicker = (monthKey: string): void => {
+    const nextIdx = this.state.availableMonths.indexOf(monthKey);
+    if (nextIdx === -1) return;
+    this.setState({ monthIndex: nextIdx, currentMonth: monthKey, selectedCategoryId: 'ALL' }, () => {
+      this.loadAnalyticsData(monthKey);
+    });
+  };
+
   private handleChangeAnalyticsMode = (mode: 'EXPENSE' | 'INCOME'): void => {
     this.setState({ analyticsMode: mode, selectedCategoryId: 'ALL' }, () => {
       this.loadAnalyticsData();
@@ -184,6 +195,7 @@ export class AnalyticsScreen extends React.Component<
       selectedCategoryId,
       editingTransaction,
       viewingTransaction,
+      isMonthPickerOpen,
     } = this.state;
 
     const currentTheme = this.props.themeMode || AppTheme.currentMode;
@@ -227,11 +239,17 @@ export class AnalyticsScreen extends React.Component<
               </Text>
             </TouchableOpacity>
 
-            <View style={styles.monthCenterCol}>
+            <TouchableOpacity
+              style={styles.monthCenterCol}
+              onPress={() => this.setState({ isMonthPickerOpen: true })}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel={`Select month, currently ${currentMonth}`}
+            >
               <Text style={[styles.monthTitleText, { color: palette.textPrimary }]}>
-                {currentMonth}
+                📅 {currentMonth} ▾
               </Text>
-            </View>
+            </TouchableOpacity>
 
             <TouchableOpacity
               onPress={() => this.handleChangeMonth(-1)}
@@ -426,6 +444,16 @@ export class AnalyticsScreen extends React.Component<
             onSave={this.handleSaveEditedTransaction}
           />
         )}
+        {/* Quick Month Picker Overlay */}
+        <MonthPickerOverlay
+          visible={isMonthPickerOpen}
+          availableMonths={availableMonths}
+          selectedMonth={currentMonth}
+          currentMonthKey={FileStoreService.getCurrentMonthKey()}
+          themeMode={currentTheme}
+          onSelectMonth={this.handleSelectMonthFromPicker}
+          onClose={() => this.setState({ isMonthPickerOpen: false })}
+        />
       </View>
     );
   }

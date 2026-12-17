@@ -11,6 +11,7 @@ import {
   ThirdPartyDetailsModel,
 } from '../types';
 import { SecurityService } from '../security/SecurityService';
+import { DateUtils } from '../utils/DateUtils';
 
 export interface CategoryBreakdownItem {
   category: CategoryModel;
@@ -70,25 +71,11 @@ export class FileStoreService {
   }
 
   public static getMonthKeyFromTimestamp(isoTimestamp: string): string {
-    const parsed = new Date(isoTimestamp);
-    if (isNaN(parsed.getTime())) {
-      return 'October 2026';
+    const resolved = DateUtils.getMonthKeyFromRecord(isoTimestamp);
+    if (resolved) {
+      return resolved;
     }
-    const monthNames = [
-      'January',
-      'February',
-      'March',
-      'April',
-      'May',
-      'June',
-      'July',
-      'August',
-      'September',
-      'October',
-      'November',
-      'December',
-    ];
-    return `${monthNames[parsed.getMonth()]} ${parsed.getFullYear()}`;
+    return 'October 2026';
   }
 
   public static getDaysInMonth(monthKey: string): number {
@@ -127,7 +114,7 @@ export class FileStoreService {
       'Main wallet',
       'CASH_ACCOUNT',
       84520,
-      '•••• •••• •••• ••••',
+      '**** **** **** 1001',
       'MASTERCARD',
       true,
       undefined,
@@ -138,7 +125,7 @@ export class FileStoreService {
       'HDFC Savings',
       'SAVINGS_ACCOUNT',
       42300,
-      '•••• •••• •••• ••••',
+      '**** **** **** 1234',
       'VISA',
       false,
       undefined,
@@ -149,7 +136,7 @@ export class FileStoreService {
       'ICICI Coral Card',
       'CREDIT_CARD',
       31600,
-      '•••• •••• •••• ••••',
+      '**** **** **** 4589',
       'VISA',
       false,
       50000,
@@ -330,6 +317,9 @@ export class FileStoreService {
     if (profile.themeMode !== undefined) {
       this.userProfile.themeMode = profile.themeMode === 'dark' ? 'dark' : 'light';
     }
+    if (profile.autoSmsTrackingEnabled !== undefined) {
+      this.userProfile.autoSmsTrackingEnabled = Boolean(profile.autoSmsTrackingEnabled);
+    }
     this.userProfile.updatedAt = new Date().toISOString();
     await this.saveToLocalCache();
     return this.userProfile;
@@ -443,11 +433,11 @@ export class FileStoreService {
     const currentMonthKey = FileStoreService.getCurrentMonthKey();
     monthSet.add(currentMonthKey);
 
-    // Months from all transactions
+    // Months from all transactions (timezone-safe for date-only records)
     this.transactions.forEach((tx) => {
-      const parsed = new Date(tx.timestamp);
-      if (!isNaN(parsed.getTime())) {
-        monthSet.add(`${monthNames[parsed.getMonth()]} ${parsed.getFullYear()}`);
+      const txMonth = DateUtils.getMonthKeyFromRecord(tx.timestamp);
+      if (txMonth) {
+        monthSet.add(txMonth);
       }
     });
 
@@ -727,6 +717,16 @@ export class FileStoreService {
 
   public async updateBorrowing(borrowing: BorrowingModel): Promise<void> {
     await this.loadFromLocalCache();
+    const existing = borrowing.id ? this.borrowings.get(borrowing.id) : undefined;
+    if (!existing) {
+      throw new Error('Borrowing record not found.');
+    }
+    if (existing.isSettled) {
+      throw new Error('Settled due records cannot be edited.');
+    }
+    if (!Number.isFinite(borrowing.amount) || borrowing.amount <= 0) {
+      throw new Error('Borrowing amount must be greater than ₹0.');
+    }
     this.borrowings.set(borrowing.id, borrowing);
     await this.saveToLocalCache();
   }
@@ -737,15 +737,77 @@ export class FileStoreService {
     await this.saveToLocalCache();
   }
 
-  public async settleBorrowing(id: string): Promise<void> {
+  public async settleBorrowing(id: string, walletId: string): Promise<void> {
     await this.loadFromLocalCache();
     const item = this.borrowings.get(id);
-    if (item) {
-      item.isSettled = !item.isSettled;
-      item.settledDate = item.isSettled ? new Date().toISOString() : undefined;
-      this.borrowings.set(item.id, item);
-      await this.saveToLocalCache();
+    if (!item) {
+      throw new Error('Borrowing record not found.');
     }
+    if (item.isSettled) {
+      throw new Error('This due record is already settled.');
+    }
+    if (!Number.isFinite(item.amount) || item.amount <= 0) {
+      throw new Error('Invalid due amount.');
+    }
+
+    const wallet = this.wallets.get(walletId);
+    if (!wallet) {
+      throw new Error('Selected bank, card, or cash account does not exist.');
+    }
+
+    const nowIso = new Date().toISOString();
+
+    if (item.type === 'BORROWED') {
+      if (wallet.balance < item.amount) {
+        throw new Error(`Insufficient balance in ${wallet.name} to settle this due.`);
+      }
+      wallet.balance = Math.round((wallet.balance - item.amount) * 100) / 100;
+      wallet.updatedAt = nowIso;
+      this.wallets.set(wallet.id, wallet);
+
+      const tx = new TransactionModel(
+        `tx-settle-${Date.now()}`,
+        wallet.id,
+        'cat-exp-other',
+        'EXPENSE',
+        `Due Returned: ${item.personName}`,
+        `Settled from ${wallet.name}`,
+        item.amount,
+        nowIso,
+        undefined,
+        item.notes
+      );
+      this.transactions.set(tx.id, tx);
+
+      const monthKey = FileStoreService.getMonthKeyFromTimestamp(nowIso);
+      const budget = await this.getBudget(monthKey);
+      budget.spentAmount += item.amount;
+      this.budgets.set(monthKey, budget);
+    } else {
+      wallet.balance = Math.round((wallet.balance + item.amount) * 100) / 100;
+      wallet.updatedAt = nowIso;
+      this.wallets.set(wallet.id, wallet);
+
+      const tx = new TransactionModel(
+        `tx-settle-${Date.now()}`,
+        wallet.id,
+        'cat-inc-other',
+        'INCOME',
+        `Due Received: ${item.personName}`,
+        `Received into ${wallet.name}`,
+        item.amount,
+        nowIso,
+        undefined,
+        item.notes
+      );
+      this.transactions.set(tx.id, tx);
+    }
+
+    item.isSettled = true;
+    item.settledDate = nowIso;
+    item.settledWalletId = wallet.id;
+    this.borrowings.set(item.id, item);
+    await this.saveToLocalCache();
   }
 
   // --- Budgets & Category Analytics API ---
@@ -920,6 +982,7 @@ export class FileStoreService {
         String(data.userProfile.avatarEmoji || '🧔🏽'),
         String(data.userProfile.currencySymbol || '₹'),
         data.userProfile.themeMode === 'dark' ? 'dark' : 'light',
+        Boolean(data.userProfile.autoSmsTrackingEnabled),
         data.userProfile.updatedAt || new Date().toISOString()
       );
     }
@@ -1015,7 +1078,8 @@ export class FileStoreService {
           Boolean(b.isSettled),
           b.settledDate,
           b.createdAt,
-          b.notificationEnabled !== undefined ? Boolean(b.notificationEnabled) : true
+          b.notificationEnabled !== undefined ? Boolean(b.notificationEnabled) : true,
+          b.settledWalletId
         );
         this.borrowings.set(instance.id, instance);
       });

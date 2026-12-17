@@ -14,6 +14,9 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { AppTheme } from '../theme/AppTheme';
 import { CategoryModel, WalletModel, TransactionModel, TransactionType } from '../types';
+import { DatePickerField } from './DatePickerField';
+import { CalendarDatePickerOverlay } from './CalendarDatePickerOverlay';
+import { DateUtils } from '../utils/DateUtils';
 
 interface AddExpenseModalProps {
   visible: boolean;
@@ -32,6 +35,8 @@ interface AddExpenseModalState {
   amountText: string;
   selectedCategoryId: string;
   selectedWalletId: string;
+  dateText: string;
+  isDatePickerOpen: boolean;
   isReceiptEnabled: boolean;
   receiptUri?: string;
   errorMessage: string;
@@ -50,6 +55,8 @@ export class AddExpenseModal extends React.Component<
         amountText: tx.amount.toString(),
         selectedCategoryId: tx.categoryId,
         selectedWalletId: tx.walletId,
+        dateText: DateUtils.extractIsoDateFromRecord(tx.timestamp),
+        isDatePickerOpen: false,
         isReceiptEnabled: Boolean(tx.receiptUri),
         receiptUri: tx.receiptUri,
         errorMessage: '',
@@ -66,6 +73,8 @@ export class AddExpenseModal extends React.Component<
       amountText: '',
       selectedCategoryId: defaultExpenseCat?.id || 'cat-food',
       selectedWalletId: primaryWallet?.id || 'w-main-1',
+      dateText: DateUtils.getTodayLocalIsoDate(),
+      isDatePickerOpen: false,
       isReceiptEnabled: false,
       receiptUri: undefined,
       errorMessage: '',
@@ -190,6 +199,7 @@ export class AddExpenseModal extends React.Component<
       amountText,
       selectedCategoryId,
       selectedWalletId,
+      dateText,
       isReceiptEnabled,
       receiptUri,
     } = this.state;
@@ -210,6 +220,12 @@ export class AddExpenseModal extends React.Component<
       return;
     }
 
+    const dateOnlyIso = DateUtils.isoDateToUtcMidnightIso(dateText);
+    if (!dateOnlyIso) {
+      this.setState({ errorMessage: 'Please select a valid transaction date.' });
+      return;
+    }
+
     const selectedCategory = this.props.categories.find((c) => c.id === selectedCategoryId);
     const categoryName =
       transactionType === 'INCOME'
@@ -227,9 +243,9 @@ export class AddExpenseModal extends React.Component<
       selectedCategoryId,
       transactionType,
       cleanTitle,
-      `${categoryName} · ${existingTx ? 'Updated · Just now' : 'Today · Just now'}`,
+      DateUtils.formatTransactionSubtitle(categoryName, dateText),
       Math.round(amountNum * 100) / 100,
-      existingTx ? existingTx.timestamp : new Date().toISOString(),
+      dateOnlyIso,
       existingTx?.destinationWalletId,
       existingTx?.notes,
       finalReceiptUri
@@ -239,6 +255,8 @@ export class AddExpenseModal extends React.Component<
     this.setState({
       title: '',
       amountText: '',
+      dateText: DateUtils.getTodayLocalIsoDate(),
+      isDatePickerOpen: false,
       isReceiptEnabled: false,
       receiptUri: undefined,
       errorMessage: '',
@@ -254,6 +272,8 @@ export class AddExpenseModal extends React.Component<
       amountText,
       selectedCategoryId,
       selectedWalletId,
+      dateText,
+      isDatePickerOpen,
       isReceiptEnabled,
       receiptUri,
       errorMessage,
@@ -268,7 +288,18 @@ export class AddExpenseModal extends React.Component<
     );
 
     return (
-      <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <Modal
+        visible={visible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => {
+          if (isDatePickerOpen) {
+            this.setState({ isDatePickerOpen: false });
+          } else {
+            onClose();
+          }
+        }}
+      >
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, { backgroundColor: palette.cardBackground }]}>
             <View style={styles.headerRow}>
@@ -366,6 +397,17 @@ export class AddExpenseModal extends React.Component<
                 maxLength={60}
                 value={title}
                 onChangeText={(text) => this.setState({ title: text, errorMessage: '' })}
+              />
+
+              {/* Date Picker (Date-Only) */}
+              <Text style={[styles.inputLabel, { color: palette.textSecondary }]}>DATE</Text>
+              <DatePickerField
+                value={dateText}
+                placeholder="Select date"
+                themeMode={this.props.themeMode}
+                containerStyle={{ marginBottom: 14 }}
+                accessibilityLabel="Select transaction date"
+                onPress={() => this.setState({ isDatePickerOpen: true })}
               />
 
               {/* Category Picker (Supports both Expense & Income) */}
@@ -530,6 +572,16 @@ export class AddExpenseModal extends React.Component<
               </TouchableOpacity>
             </ScrollView>
           </View>
+
+          <CalendarDatePickerOverlay
+            visible={isDatePickerOpen}
+            value={dateText}
+            title={transactionType === 'INCOME' ? 'Income Date' : 'Expense Date'}
+            themeMode={this.props.themeMode}
+            presets={['TODAY', 'YESTERDAY']}
+            onSelectDate={(isoDate) => this.setState({ dateText: isoDate, errorMessage: '' })}
+            onClose={() => this.setState({ isDatePickerOpen: false })}
+          />
         </View>
       </Modal>
     );
@@ -616,9 +668,11 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: '800',
     color: AppTheme.Colors.primaryNavy,
-    borderBottomWidth: 2,
-    borderBottomColor: '#E2E8F0',
-    paddingVertical: 8,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     marginBottom: 14,
   },
   textInput: {

@@ -12,10 +12,13 @@ import {
   Platform,
   StatusBar,
   KeyboardAvoidingView,
+  Switch,
+  PermissionsAndroid,
 } from 'react-native';
 import { AppTheme, ThemeMode } from '../theme/AppTheme';
 import { GoogleDriveSyncService } from '../services/GoogleDriveSyncService';
 import { FileStoreService } from '../services/FileStoreService';
+import { BankMessageSyncService } from '../services/BankMessageSyncService';
 import { DriveSyncMetadata, UserProfileModel, CategoryModel, CategoryType } from '../types';
 
 interface ProfileScreenProps {
@@ -49,6 +52,7 @@ interface ProfileScreenState {
   editAvatar: string;
   editCurrency: string;
   customCurrency: string;
+  autoSmsEnabled: boolean;
   errorMessage: string;
 }
 
@@ -59,8 +63,8 @@ export class ProfileScreen extends React.Component<ProfileScreenProps, ProfileSc
   private static readonly AVATAR_OPTIONS = ['🧔🏽', '👩🏻', '🧑🏾', '👨🏻‍💼', '👩🏽‍💻', '🦊', '⚡', '💎'];
 
   public static readonly CURRENCY_OPTIONS: CurrencyOption[] = [
-    { symbol: '₹', code: 'INR', name: 'Indian Rupee (₹)' },
     { symbol: 'Rs', code: 'LKR', name: 'Sri Lankan Rupee (Rs)' },
+    { symbol: '₹', code: 'INR', name: 'Indian Rupee (₹)' },
     { symbol: 'AED', code: 'AED', name: 'Dubai / UAE Dirham (AED)' },
     { symbol: '$', code: 'USD', name: 'US Dollar ($)' },
     { symbol: '€', code: 'EUR', name: 'Euro (€)' },
@@ -112,6 +116,7 @@ export class ProfileScreen extends React.Component<ProfileScreenProps, ProfileSc
       editAvatar: '🧔🏽',
       editCurrency: '₹',
       customCurrency: '',
+      autoSmsEnabled: false,
       errorMessage: '',
     };
   }
@@ -131,6 +136,7 @@ export class ProfileScreen extends React.Component<ProfileScreenProps, ProfileSc
       editEmail: profile.email || '',
       editAvatar: profile.avatarEmoji,
       editCurrency: profile.currencySymbol || '₹',
+      autoSmsEnabled: Boolean(profile.autoSmsTrackingEnabled),
     });
   };
 
@@ -299,6 +305,52 @@ export class ProfileScreen extends React.Component<ProfileScreenProps, ProfileSc
     AppTheme.setMode(mode);
     const updated = await this.fileStore.updateUserProfile({ themeMode: mode });
     this.setState({ userProfile: updated });
+
+    if (this.props.onProfileChanged) {
+      this.props.onProfileChanged();
+    }
+  };
+
+  private handleToggleAutoSms = async (value: boolean): Promise<void> => {
+    if (value) {
+      if (Platform.OS === 'android') {
+        try {
+          const granted = await PermissionsAndroid.requestMultiple([
+            PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,
+            PermissionsAndroid.PERMISSIONS.READ_SMS,
+          ]);
+
+          const receiveGranted =
+            granted['android.permission.RECEIVE_SMS'] === PermissionsAndroid.RESULTS.GRANTED;
+          const readGranted =
+            granted['android.permission.READ_SMS'] === PermissionsAndroid.RESULTS.GRANTED;
+
+          if (!receiveGranted && !readGranted) {
+            Alert.alert(
+              'Permission Required',
+              'SMS permission is required to automatically detect bank transaction alerts. Please allow SMS permission in device Settings to enable auto tracking.'
+            );
+            this.setState({ autoSmsEnabled: false });
+            return;
+          }
+        } catch (err) {
+          console.warn('SMS permission error:', err);
+        }
+      }
+
+      // Reset sync baseline to now so only current incoming data is processed
+      BankMessageSyncService.getInstance().resetSyncBaselineToNow();
+
+      const updated = await this.fileStore.updateUserProfile({ autoSmsTrackingEnabled: true });
+      this.setState({ userProfile: updated, autoSmsEnabled: true });
+      Alert.alert(
+        'Auto SMS Tracking Active',
+        'Auto SMS tracking enabled. Incoming transaction alerts from your bank for registered cards will be detected automatically and recorded on-device.'
+      );
+    } else {
+      const updated = await this.fileStore.updateUserProfile({ autoSmsTrackingEnabled: false });
+      this.setState({ userProfile: updated, autoSmsEnabled: false });
+    }
 
     if (this.props.onProfileChanged) {
       this.props.onProfileChanged();
@@ -712,27 +764,32 @@ export class ProfileScreen extends React.Component<ProfileScreenProps, ProfileSc
             )}
           </View>
 
-          {/* Security & Cryptography Info */}
-          <Text style={[styles.sectionHeader, { color: palette.textMuted }]}>SECURITY & PRIVACY</Text>
+          {/* Automatic Expense Tracking Configuration Section */}
+          <Text style={[styles.sectionHeader, { color: palette.textMuted }]}>AUTOMATIC EXPENSE TRACKING</Text>
           <View style={[styles.settingsGroup, { backgroundColor: palette.cardBackground, borderColor: palette.borderLight }]}>
             <View style={styles.settingItem}>
               <View style={styles.settingTextCol}>
-                <Text style={[styles.settingLabel, { color: palette.textPrimary }]}>Hardware Encryption</Text>
+                <Text style={[styles.settingLabel, { color: palette.textPrimary }]}>Auto SMS Expense Tracking</Text>
                 <Text style={[styles.settingDesc, { color: palette.textSecondary }]}>
-                  AES-256 local vault sealed with platform Keystore/Keychain.
+                  Automatically extract expenses & card settlements from incoming bank SMS alerts for your registered cards.
                 </Text>
               </View>
-              <Text style={{ fontSize: 18 }}>🛡️</Text>
+              <Switch
+                value={this.state.autoSmsEnabled}
+                onValueChange={this.handleToggleAutoSms}
+                trackColor={{ false: palette.borderLight, true: '#2563EB' }}
+                thumbColor="#FFFFFF"
+              />
             </View>
-            <View style={styles.settingItem}>
-              <View style={styles.settingTextCol}>
-                <Text style={[styles.settingLabel, { color: palette.textPrimary }]}>Zero Telemetry</Text>
-                <Text style={[styles.settingDesc, { color: palette.textSecondary }]}>
-                  Zero third-party tracking, ads, or external telemetry libraries.
+
+            {this.state.autoSmsEnabled && (
+              <View style={styles.settingSubRow}>
+                <Text style={[styles.subLabel, { color: '#16A34A', fontWeight: '700' }]}>● Active</Text>
+                <Text style={[styles.subValue, { color: palette.textSecondary, marginLeft: 6 }]}>
+                  Reading incoming bank alerts for registered cards on-device
                 </Text>
               </View>
-              <Text style={{ fontSize: 18 }}>🔒</Text>
-            </View>
+            )}
           </View>
 
           {/* Back Home Button */}
